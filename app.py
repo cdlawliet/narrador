@@ -14,7 +14,9 @@ from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.exceptions import RequestEntityTooLarge
 
 import narrador
+import tts_providers
 from narrador import NarrationError
+from tts_providers import ProviderError
 
 
 # Arquivos de texto comuns têm poucos quilobytes. O limite evita manter uploads
@@ -27,15 +29,6 @@ MAX_SPOKEN_CHARACTERS = 300_000
 MAX_TEXT_CHARACTERS = narrador.MAX_CONTINUOUS_TEXT_CHARACTERS
 MAX_TIMELINE_MS = 3 * 60 * 60 * 1_000
 
-# Somente vozes brasileiras conhecidas pelo edge-tts podem chegar ao sintetizador.
-ALLOWED_VOICES = frozenset(
-    {
-        "pt-BR-AntonioNeural",
-        narrador.DEFAULT_VOICE,
-        "pt-BR-ThalitaMultilingualNeural",
-    }
-)
-
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
 generation_slot = BoundedSemaphore(value=1)
@@ -44,6 +37,21 @@ generation_slot = BoundedSemaphore(value=1)
 def _error(message: str, status: int):
     """Cria a forma única das respostas de erro da API."""
     return jsonify(error=message), status
+
+
+@app.errorhandler(ProviderError)
+def _provider_error(error: ProviderError):
+    return _error(str(error), error.status)
+
+
+def _generate(builder, input_path: Path, output_path: Path, config: tts_providers.ProviderConfig):
+    if config.engine == "edge":
+        asyncio.run(builder(input_path, output_path, config.voice))
+    else:
+        asyncio.run(builder(
+            input_path, output_path, config.voice,
+            synthesizer=narrador.AlternateSynthesizer(config),
+        ))
 
 
 def _continuous_text_request_content() -> tuple[str | None, tuple[str, int] | None]:
@@ -133,7 +141,7 @@ def _narration_error_status(error: NarrationError) -> int:
 @app.get("/")
 def index():
     """Exibe a interface de geração de narrações."""
-    return render_template("index.html")
+    return render_template("index.html", providers=tts_providers.provider_catalog())
 
 
 @app.get("/health")
@@ -155,11 +163,7 @@ def create_narration():
     if Path(subtitle.filename).suffix.casefold() != ".srt":
         return _error("O arquivo deve ter a extensão .srt.", 415)
 
-    voice = request.form.get("voice", "").strip()
-    if not voice:
-        return _error("Selecione uma voz.", 400)
-    if voice not in ALLOWED_VOICES:
-        return _error("A voz selecionada não é permitida.", 400)
+    config = tts_providers.provider_config(request.form)
 
     # Ler no máximo um byte além do limite permite detectar excesso mesmo
     # quando o cliente não informa corretamente o Content-Length da parte.
@@ -211,7 +215,7 @@ def create_narration():
                 return response
 
             try:
-                asyncio.run(narrador.build_narration(input_path, output_path, voice))
+                _generate(narrador.build_narration, input_path, output_path, config)
                 mp3_data = output_path.read_bytes()
             finally:
                 generation_slot.release()
@@ -220,6 +224,8 @@ def create_narration():
             app.logger.error("O gerador concluiu sem produzir conteúdo MP3.")
             return _error("Não foi possível gerar o arquivo de áudio.", 500)
 
+    except ProviderError:
+        raise
     except NarrationError as error:
         status = _narration_error_status(error)
         if status >= 500:
@@ -259,11 +265,7 @@ def create_text_narration():
         return _error(*source_error)
     assert normalized_text is not None
 
-    voice = request.form.get("voice", "").strip()
-    if not voice:
-        return _error("Selecione uma voz.", 400)
-    if voice not in ALLOWED_VOICES:
-        return _error("A voz selecionada não é permitida.", 400)
+    config = tts_providers.provider_config(request.form)
 
     try:
         with TemporaryDirectory(prefix="narrador_text_web_") as temporary_directory:
@@ -281,9 +283,7 @@ def create_text_narration():
                 return response
 
             try:
-                asyncio.run(
-                    narrador.build_text_narration(input_path, output_path, voice)
-                )
+                _generate(narrador.build_text_narration, input_path, output_path, config)
                 mp3_data = output_path.read_bytes()
             finally:
                 generation_slot.release()
@@ -292,6 +292,8 @@ def create_text_narration():
             app.logger.error("O gerador de texto concluiu sem produzir conteúdo MP3.")
             return _error("Não foi possível gerar o arquivo de áudio.", 500)
 
+    except ProviderError:
+        raise
     except NarrationError as error:
         status = _narration_error_status(error)
         if status >= 500:

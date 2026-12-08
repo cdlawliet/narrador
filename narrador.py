@@ -11,8 +11,11 @@ import subprocess
 import sys
 import unicodedata
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+import tts_providers
 
 try:
     import srt
@@ -26,7 +29,7 @@ except ModuleNotFoundError as exc:
 
 DEFAULT_INPUT = Path("input.srt")
 DEFAULT_OUTPUT = Path("narration_synchronized.mp3")
-DEFAULT_VOICE = "pt-BR-FranciscaNeural"
+DEFAULT_VOICE = tts_providers.DEFAULT_EDGE_VOICE
 SAMPLE_RATE = 24_000
 MAX_SPEECH_TEMPO = 2.0
 MAX_CONTINUOUS_TEXT_CHARACTERS = 20_000
@@ -217,6 +220,40 @@ class SpeechSynthesizer:
             ) from exc
 
 
+class AlternateSynthesizer:
+    """Adapta o áudio de outros motores ao mesmo PCM usado pelo Edge."""
+
+    def __init__(self, config: tts_providers.ProviderConfig) -> None:
+        self.config = config
+        self.piper = tts_providers.PiperSynthesizer() if config.engine == "piper" else None
+
+    def _synthesize(self, text: str) -> AudioSegment:
+        pcm_chunks = []
+        for chunk in tts_providers.split_text(text):
+            if self.piper is not None:
+                source = self.piper.wav_audio(chunk)
+                audio_format = "wav"
+            else:
+                source = tts_providers.cloud_audio(self.config, chunk)
+                audio_format = "mp3"
+            audio = AudioSegment.from_file(BytesIO(source), format=audio_format)
+            pcm_chunks.append(normalize_audio(audio).raw_data)
+        pcm = b"".join(pcm_chunks)
+        if not pcm:
+            raise tts_providers.ProviderError("O motor de voz retornou um áudio vazio.")
+        return AudioSegment(pcm, sample_width=2, frame_rate=SAMPLE_RATE, channels=1)
+
+    async def synthesize(self, text: str, _workdir: Path, _sequence: int) -> AudioSegment:
+        try:
+            return await asyncio.to_thread(self._synthesize, text)
+        except tts_providers.ProviderError:
+            raise
+        except Exception:
+            raise tts_providers.ProviderError(
+                "Não foi possível processar o áudio do motor selecionado."
+            ) from None
+
+
 def fit_speech(speech: AudioSegment, available_ms: int, label: int) -> AudioSegment:
     """Ajusta o tempo sem mudar o tom e confere a quantidade real de amostras."""
     frame_limit = available_ms * SAMPLE_RATE // 1_000
@@ -279,6 +316,8 @@ async def build_text_narration(
     input_path: Path,
     output_path: Path,
     voice: str = DEFAULT_VOICE,
+    *,
+    synthesizer: AlternateSynthesizer | None = None,
 ) -> None:
     """Gera uma narração contínua a partir de um arquivo TXT."""
     text = load_continuous_text(input_path)
@@ -292,7 +331,8 @@ async def build_text_narration(
             "FFmpeg não foi encontrado no PATH. Instale-o antes de gerar o MP3."
         )
 
-    synthesizer = SpeechSynthesizer(voice)
+    if synthesizer is None:
+        synthesizer = SpeechSynthesizer(voice)
     with TemporaryDirectory(prefix="narrador_text_tts_") as temporary_directory:
         workdir = Path(temporary_directory)
         print("Gerando narração do texto corrido...")
@@ -312,6 +352,8 @@ async def build_narration(
     input_path: Path,
     output_path: Path,
     voice: str = DEFAULT_VOICE,
+    *,
+    synthesizer: AlternateSynthesizer | None = None,
 ) -> None:
     """Gera as falas, posiciona-as na linha do tempo e exporta o MP3."""
     # Valide primeiro a entrada para produzir o erro mais útil ao usuário.
@@ -326,7 +368,8 @@ async def build_narration(
         timedelta_to_milliseconds(subtitle.end) for subtitle in subtitles
     )
     timeline = silent_audio(final_subtitle_ms)
-    synthesizer = SpeechSynthesizer(voice)
+    if synthesizer is None:
+        synthesizer = SpeechSynthesizer(voice)
     spoken_subtitles = [
         (position, subtitle, text)
         for position, subtitle in enumerate(subtitles, start=1)
@@ -353,6 +396,10 @@ async def build_narration(
 
             try:
                 speech = await synthesizer.synthesize(text, workdir, position)
+            except tts_providers.ProviderError as exc:
+                raise tts_providers.ProviderError(
+                    f"Falha na legenda {label}. {exc}", exc.status
+                ) from exc
             except NarrationError as exc:
                 raise NarrationError(f"Falha na legenda {label}: {exc}") from exc
 

@@ -75,8 +75,35 @@ acesso externo caso ele não deva ficar disponível ao público.
 - Até 300.000 caracteres falados no modo SRT e 20.000 no modo texto corrido.
 - Uma geração por vez no servidor local.
 
-O Microsoft Edge TTS recebe o texto para sintetizar a voz selecionada. Se o
-serviço falhar, a interface mostra um erro para que você possa tentar novamente.
+## Motores de voz
+
+O seletor **Motor de voz** vale para SRT, TXT e texto digitado. Depois de
+escolher uma voz, use **Testar voz** para ouvir uma amostra curta.
+O Microsoft Edge funciona sem configuração de conta.
+
+Em **Configurações**, selecione o provedor e informe os dados abaixo.
+As credenciais ficam na memória da aba e são enviadas ao servidor do Narrador
+durante cada geração. A aplicação as encaminha apenas ao provedor selecionado.
+No Coolify, acesse por HTTPS. Cada chamada pode consumir a cota da conta.
+
+- **Azure Speech** — chave e região do recurso Speech, por exemplo
+  `brazilsouth`. Use [Keys and Endpoint no Azure](https://learn.microsoft.com/azure/ai-services/speech-service/overview).
+- **Google Cloud** — ID do projeto com a Cloud Text-to-Speech API ativada e
+  token temporário de `gcloud auth print-access-token`. Quando expirar,
+  obtenha um novo token. Consulte a [autenticação do Google Cloud](https://docs.cloud.google.com/text-to-speech/docs/basics).
+- **ElevenLabs** — chave de API com permissão de síntese e ID de uma voz da
+  sua biblioteca em português brasileiro. Consulte a [documentação de síntese](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/).
+- **Piper** — voz Cadu local, sem credenciais. No Coolify, defina
+  `INSTALL_PIPER=1` para o build e redeploy. No Windows, execute:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m pip install piper-tts==1.8.0
+  .\.venv\Scripts\python.exe -m piper.download_voices --data-dir models/piper pt_BR-cadu-medium
+  ```
+
+  Reinicie o Narrador após instalar. O [Piper e os modelos têm licenças próprias](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md).
+
+## Sincronização do SRT
 
 No SRT, cada fala começa no timestamp original e termina até o fim da legenda
 ou o início da próxima fala, o que vier antes. Se necessário, a reprodução é

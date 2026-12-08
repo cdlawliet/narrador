@@ -62,8 +62,8 @@
             <path d="m9.5 12 1.7 1.7 3.7-4" />
           </svg>
           <p>
-            O aplicativo não armazena o conteúdo após a geração. Para criar a
-            voz, ele é enviado ao Microsoft Edge TTS.
+            A narração local com Piper é gerada no servidor. Ao usar um motor
+            online, o texto é enviado ao serviço escolhido para sintetizar a voz.
           </p>
         </div>
       </section>
@@ -192,34 +192,23 @@
           </fieldset>
 
           <fieldset class="form-section voice-section">
-            <legend><span id="voiceStepNumber">3</span> Escolha a voz</legend>
-            <div class="voice-grid">
-              <label class="voice-option">
-                <input type="radio" name="voice" value="pt-BR-FranciscaNeural" checked>
-                <span class="voice-option__avatar voice-option__avatar--coral" aria-hidden="true">F</span>
-                <span class="voice-option__copy"><strong>Francisca</strong><small>Feminina · calorosa</small></span>
-                <span class="voice-option__check" aria-hidden="true">
-                  <svg viewBox="0 0 16 16"><path d="m3 8 3 3 7-7" /></svg>
-                </span>
-              </label>
-
-              <label class="voice-option">
-                <input type="radio" name="voice" value="pt-BR-AntonioNeural">
-                <span class="voice-option__avatar voice-option__avatar--green" aria-hidden="true">A</span>
-                <span class="voice-option__copy"><strong>Antonio</strong><small>Masculina · amigável</small></span>
-                <span class="voice-option__check" aria-hidden="true">
-                  <svg viewBox="0 0 16 16"><path d="m3 8 3 3 7-7" /></svg>
-                </span>
-              </label>
-
-              <label class="voice-option">
-                <input type="radio" name="voice" value="pt-BR-ThalitaMultilingualNeural">
-                <span class="voice-option__avatar voice-option__avatar--blue" aria-hidden="true">T</span>
-                <span class="voice-option__copy"><strong>Thalita</strong><small>Feminina · versátil</small></span>
-                <span class="voice-option__check" aria-hidden="true">
-                  <svg viewBox="0 0 16 16"><path d="m3 8 3 3 7-7" /></svg>
-                </span>
-              </label>
+            <legend><span id="voiceStepNumber">3</span> Motor e voz</legend>
+            <div class="tts-fields">
+              <label for="ttsEngine">Motor de voz</label>
+              <select id="ttsEngine" name="engine">
+                {% for id, provider in providers.items() %}
+                <option value="{{ id }}">{{ provider.label }}</option>
+                {% endfor %}
+              </select>
+              <label for="ttsVoice">Voz</label>
+              <select id="ttsVoice" name="voice" aria-describedby="ttsState"></select>
+              <p class="tts-note" id="ttsState" role="status"></p>
+              <div class="tts-actions">
+                <button class="secondary-button" id="ttsSettingsButton" type="button">Configurações</button>
+                <button class="secondary-button" id="ttsTestButton" type="button">Testar voz</button>
+              </div>
+              <p class="tts-note" id="ttsTestStatus" role="status" hidden></p>
+              <audio id="ttsSample" controls preload="none" hidden></audio>
             </div>
           </fieldset>
 
@@ -285,6 +274,41 @@
         </p>
       </section>
     </main>
+
+    <dialog id="ttsSettings" class="tts-dialog" aria-labelledby="ttsSettingsTitle">
+      <form id="ttsSettingsForm" class="tts-fields" autocomplete="off">
+        <h2 id="ttsSettingsTitle">Configurações de voz</h2>
+        <p class="tts-note">Use a credencial de API do provedor. Ela fica disponível só nesta aba até você recarregar ou fechar a página. Testes e gerações podem consumir a cota da conta.</p>
+        <label for="ttsAccount">Provedor</label>
+        <select id="ttsAccount">
+          <option value="azure">Azure Speech</option>
+          <option value="google">Google Cloud</option>
+          <option value="elevenlabs">ElevenLabs</option>
+        </select>
+        <p class="tts-note" id="ttsAccountHelp"></p>
+        <label for="ttsKey" id="ttsKeyLabel">Chave de API</label>
+        <input id="ttsKey" type="password" required maxlength="8192" spellcheck="false" autocomplete="off">
+        <label id="ttsRegionField" hidden>
+          Região do Azure
+          <input id="ttsRegion" type="text" placeholder="brazilsouth" maxlength="40" spellcheck="false">
+        </label>
+        <label id="ttsProjectField" hidden>
+          Projeto Google Cloud
+          <input id="ttsProject" type="text" maxlength="30" spellcheck="false">
+        </label>
+        <label id="ttsVoiceIdField" hidden>
+          ID da voz ElevenLabs
+          <input id="ttsVoiceId" type="text" maxlength="80" spellcheck="false">
+        </label>
+        <p class="tts-note" id="ttsSettingsError" role="alert" hidden></p>
+        <div class="tts-actions">
+          <button class="secondary-button" id="ttsSettingsCancel" type="button">Fechar</button>
+          <button class="secondary-button" id="ttsDisconnect" type="button">Remover credencial</button>
+          <button class="secondary-button tts-save" type="submit">Usar nesta aba</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="application/json" id="ttsCatalog">{{ providers | tojson }}</script>
 
     <footer class="site-footer">
       <span>Narrador local</span>

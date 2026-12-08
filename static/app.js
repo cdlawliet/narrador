@@ -88,6 +88,124 @@ let objectUrl = null;
 let timerId = null;
 let startedAt = 0;
 let isProcessing = false;
+let isTestingVoice = false;
+let sampleUrl = null;
+
+const ttsCatalog = JSON.parse(document.querySelector("#ttsCatalog").textContent);
+const ttsEngine = document.querySelector("#ttsEngine");
+const ttsVoice = document.querySelector("#ttsVoice");
+const ttsState = document.querySelector("#ttsState");
+const ttsSettingsButton = document.querySelector("#ttsSettingsButton");
+const ttsTestButton = document.querySelector("#ttsTestButton");
+const ttsTestStatus = document.querySelector("#ttsTestStatus");
+const ttsSample = document.querySelector("#ttsSample");
+const ttsSettings = document.querySelector("#ttsSettings");
+const ttsSettingsForm = document.querySelector("#ttsSettingsForm");
+const ttsAccount = document.querySelector("#ttsAccount");
+const ttsKey = document.querySelector("#ttsKey");
+const ttsRegion = document.querySelector("#ttsRegion");
+const ttsProject = document.querySelector("#ttsProject");
+const ttsVoiceId = document.querySelector("#ttsVoiceId");
+const ttsSettingsError = document.querySelector("#ttsSettingsError");
+const ttsCredentials = new Map();
+const selectedVoices = new Map();
+
+const accountHints = {
+  azure: "Use a chave e a região do recurso Speech no portal do Azure.",
+  google: "Ative a Cloud Text-to-Speech API no projeto e cole o token temporário obtido com gcloud auth print-access-token.",
+  elevenlabs: "Crie uma chave com acesso a Text to Speech e copie o ID da voz na biblioteca do ElevenLabs.",
+};
+
+function canSynthesize() {
+  const provider = ttsCatalog[ttsEngine.value];
+  return Boolean(ttsVoice.value && provider.available !== false
+    && (!provider.account || (window.isSecureContext && ttsCredentials.has(ttsEngine.value))));
+}
+
+function updateVoiceControls() {
+  const busy = isProcessing || isTestingVoice;
+  ttsEngine.disabled = busy;
+  ttsVoice.disabled = busy || !ttsVoice.options.length;
+  ttsSettingsButton.disabled = busy;
+  ttsTestButton.disabled = busy || !canSynthesize();
+}
+
+function refreshVoiceOptions() {
+  const engine = ttsEngine.value;
+  const provider = ttsCatalog[engine];
+  const credentials = ttsCredentials.get(engine);
+  const voices = engine === "elevenlabs" && credentials
+    ? { [credentials.voice]: "Voz configurada no ElevenLabs" }
+    : provider.voices;
+  ttsVoice.replaceChildren(...Object.entries(voices).map(([id, name]) => new Option(name, id)));
+  const preferred = selectedVoices.get(engine) ?? provider.defaultVoice;
+  if (preferred && Object.hasOwn(voices, preferred)) ttsVoice.value = preferred;
+
+  if (provider.available === false) {
+    ttsState.textContent = "Piper precisa ser instalado no servidor com o modelo Cadu.";
+  } else if (provider.account && !window.isSecureContext) {
+    ttsState.textContent = "Abra o Narrador por HTTPS para usar credenciais.";
+  } else if (provider.account) {
+    ttsState.textContent = credentials ? "Credencial informada nesta aba." : "Adicione a credencial em Configurações.";
+  } else {
+    ttsState.textContent = "";
+  }
+  updateVoiceControls();
+  updateGenerateButton();
+}
+
+function setVoicePayload(payload) {
+  const engine = ttsEngine.value;
+  payload.set("engine", engine);
+  payload.set("voice", ttsVoice.value);
+  const credentials = ttsCredentials.get(engine);
+  if (credentials) {
+    payload.set("provider_key", credentials.key);
+    if (engine === "azure") payload.set("provider_region", credentials.region);
+    if (engine === "google") payload.set("provider_project", credentials.project);
+  }
+}
+
+function clearVoiceSample() {
+  if (sampleUrl) {
+    ttsSample.pause();
+    ttsSample.removeAttribute("src");
+    ttsSample.load();
+    URL.revokeObjectURL(sampleUrl);
+    sampleUrl = null;
+  }
+  ttsSample.hidden = true;
+  ttsTestStatus.hidden = true;
+}
+
+function fillAccountFields() {
+  const account = ttsAccount.value;
+  const credentials = ttsCredentials.get(account);
+  document.querySelector("#ttsAccountHelp").textContent = accountHints[account];
+  document.querySelector("#ttsKeyLabel").textContent = account === "google" ? "Token de acesso" : "Chave de API";
+  for (const [input, field, engine] of [
+    [ttsRegion, "#ttsRegionField", "azure"],
+    [ttsProject, "#ttsProjectField", "google"],
+    [ttsVoiceId, "#ttsVoiceIdField", "elevenlabs"],
+  ]) {
+    const active = account === engine;
+    document.querySelector(field).hidden = !active;
+    input.required = active;
+    input.disabled = !active;
+  }
+  ttsKey.value = credentials?.key ?? "";
+  ttsRegion.value = credentials?.region ?? "";
+  ttsProject.value = credentials?.project ?? "";
+  ttsVoiceId.value = credentials?.voice ?? "";
+  ttsSettingsError.hidden = true;
+  document.querySelector("#ttsDisconnect").disabled = !credentials;
+  ttsKey.disabled = !window.isSecureContext;
+  ttsSettingsForm.querySelector('[type="submit"]').disabled = !window.isSecureContext;
+  if (!window.isSecureContext) {
+    ttsSettingsError.textContent = "Use HTTPS para inserir credenciais.";
+    ttsSettingsError.hidden = false;
+  }
+}
 
 function getMode() {
   const value = form.querySelector('input[name="narrationMode"]:checked')?.value;
@@ -122,7 +240,7 @@ function hasValidInput() {
 }
 
 function updateGenerateButton() {
-  generateButton.disabled = isProcessing || !hasValidInput();
+  generateButton.disabled = isProcessing || isTestingVoice || !hasValidInput() || !canSynthesize();
 }
 
 function updateTextCounter() {
@@ -277,9 +395,7 @@ function setProcessing(active) {
   fileInput.disabled = active || useContent;
   textContent.disabled = active || !useContent;
   removeFileButton.disabled = active;
-  document.querySelectorAll('input[name="voice"]').forEach((input) => {
-    input.disabled = active;
-  });
+  updateVoiceControls();
   modeInputs.forEach((input) => {
     input.disabled = active;
   });
@@ -324,11 +440,88 @@ modeInputs.forEach((input) => {
   input.addEventListener("change", applyMode);
 });
 
-form.querySelectorAll('input[name="voice"]').forEach((input) => {
-  input.addEventListener("change", () => {
-    clearError();
-    revokeResult();
-  });
+ttsEngine.addEventListener("change", () => {
+  refreshVoiceOptions();
+  clearError();
+  revokeResult();
+  clearVoiceSample();
+});
+
+ttsVoice.addEventListener("change", () => {
+  selectedVoices.set(ttsEngine.value, ttsVoice.value);
+  clearError();
+  revokeResult();
+  clearVoiceSample();
+});
+
+ttsSettingsButton.addEventListener("click", () => {
+  if (ttsCatalog[ttsEngine.value].account) ttsAccount.value = ttsEngine.value;
+  fillAccountFields();
+  ttsSettings.showModal();
+});
+ttsAccount.addEventListener("change", fillAccountFields);
+document.querySelector("#ttsSettingsCancel").addEventListener("click", () => ttsSettings.close());
+ttsSettings.addEventListener("close", () => {
+  ttsKey.value = "";
+});
+document.querySelector("#ttsDisconnect").addEventListener("click", () => {
+  ttsCredentials.delete(ttsAccount.value);
+  fillAccountFields();
+  refreshVoiceOptions();
+  clearVoiceSample();
+});
+ttsSettingsForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!window.isSecureContext) return;
+  const account = ttsAccount.value;
+  const credentials = {
+    key: ttsKey.value.trim(),
+    region: ttsRegion.value.trim().toLowerCase(),
+    project: ttsProject.value.trim(),
+    voice: ttsVoiceId.value.trim(),
+  };
+  if (!/^[!-~]{1,8192}$/.test(credentials.key)
+    || (account === "azure" && !/^[a-z][a-z0-9]{1,39}$/.test(credentials.region))
+    || (account === "google" && !/^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,30})$/.test(credentials.project))
+    || (account === "elevenlabs" && !/^[A-Za-z0-9_-]{8,80}$/.test(credentials.voice))) {
+    ttsSettingsError.textContent = "Confira os campos obrigatórios e o formato dos dados.";
+    ttsSettingsError.hidden = false;
+    return;
+  }
+  ttsCredentials.set(account, credentials);
+  ttsSettings.close();
+  ttsEngine.value = account;
+  ttsEngine.dispatchEvent(new Event("change"));
+});
+
+ttsTestButton.addEventListener("click", async () => {
+  if (isProcessing || isTestingVoice || !canSynthesize()) return;
+  clearVoiceSample();
+  audioPreview.pause();
+  isTestingVoice = true;
+  updateVoiceControls();
+  updateGenerateButton();
+  ttsTestStatus.textContent = "Gerando amostra…";
+  ttsTestStatus.hidden = false;
+  try {
+    const payload = new FormData();
+    setVoicePayload(payload);
+    payload.set("content", "Olá! Esta é uma amostra de voz do Narrador.");
+    const response = await fetch("/api/text-narrations", { method: "POST", body: payload });
+    if (!response.ok) throw new Error(await getErrorMessage(response));
+    const audio = await response.blob();
+    if (!audio.size || audio.type !== "audio/mpeg") throw new Error("A amostra de áudio não está disponível.");
+    sampleUrl = URL.createObjectURL(audio);
+    ttsSample.src = sampleUrl;
+    ttsSample.hidden = false;
+    ttsTestStatus.textContent = "Amostra pronta para ouvir.";
+  } catch (error) {
+    ttsTestStatus.textContent = error.message || "Não foi possível gerar a amostra.";
+  } finally {
+    isTestingVoice = false;
+    updateVoiceControls();
+    updateGenerateButton();
+  }
 });
 
 textSourceInputs.forEach((input) => {
@@ -373,6 +566,7 @@ dropZone.addEventListener("drop", (event) => {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (isProcessing || isTestingVoice) return;
   clearError();
   revokeResult();
   const mode = getMode();
@@ -395,16 +589,16 @@ form.addEventListener("submit", async (event) => {
     return;
   }
 
-  const voice = form.querySelector('input[name="voice"]:checked')?.value;
-  if (!voice) {
-    showError("Selecione uma voz para a narração.");
+  if (!canSynthesize()) {
+    showError("Confira o motor, a voz e as configurações antes de gerar.");
     return;
   }
 
   const payload = new FormData();
   if (useContent) payload.set("content", textContent.value);
   else payload.set(mode.fieldName, selectedFile, selectedFile.name);
-  payload.set("voice", voice);
+  setVoicePayload(payload);
+  ttsSample.pause();
   setProcessing(true);
 
   try {
@@ -449,7 +643,9 @@ newNarrationButton.addEventListener("click", () => {
 
 window.addEventListener("beforeunload", () => {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
+  if (sampleUrl) URL.revokeObjectURL(sampleUrl);
 });
 
+refreshVoiceOptions();
 updateTextCounter();
 applyMode();

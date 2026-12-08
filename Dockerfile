@@ -17,10 +17,15 @@ RUN apt-get update \
 
 WORKDIR /app
 
+ARG INSTALL_PIPER=0
 COPY requirements.txt requirements-docker.txt ./
 RUN python -m pip install --requirement requirements-docker.txt
+RUN if [ "$INSTALL_PIPER" = "1" ]; then \
+        python -m pip install piper-tts==1.8.0 \
+        && python -m piper.download_voices --data-dir /app/models/piper pt_BR-cadu-medium; \
+    fi
 
-COPY --chown=narrador:narrador app.py narrador.py ./
+COPY --chown=narrador:narrador app.py narrador.py tts_providers.py ./
 COPY --chown=narrador:narrador static ./static
 COPY --chown=narrador:narrador templates ./templates
 

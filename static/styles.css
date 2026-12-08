@@ -518,6 +518,83 @@ a {
   line-height: 1.45;
 }
 
+.tts-fields {
+  display: grid;
+  gap: 10px;
+}
+
+.tts-fields label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.tts-fields :is(input, select) {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.tts-note {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tts-note:empty {
+  display: none;
+}
+
+.tts-fields [role="alert"] {
+  color: var(--danger);
+}
+
+.tts-fields audio {
+  width: 100%;
+}
+
+.tts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tts-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tts-dialog {
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: clamp(16px, 4vw, 26px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.tts-dialog::backdrop {
+  background: rgb(24 51 45 / 48%);
+}
+
+.tts-dialog h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.tts-save {
+  background: var(--lime);
+}
+
 .source-switch {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
